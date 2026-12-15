@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --color-ink: #1c2321;
+  --color-muted: #5f6b68;
+  --color-line: #dfe4e2;
+  --color-paper: #f6f7f6;
+  --color-brand: #134e4a;
+  --color-brand-soft: #e3efed;
+}
+
+html { color: var(--color-ink); background: var(--color-paper); }
+body { @apply font-sans text-sm antialiased; }
+
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-white px-3 py-1.5 text-sm font-medium text-ink hover:bg-paper disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply border-brand bg-brand text-white hover:bg-[#0f3f3c]; }
+  .btn-danger { @apply border-red-700 bg-red-700 text-white hover:bg-red-800; }
+  .btn-sm { @apply px-2 py-1 text-xs; }
+  .input { @apply w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 read-only:bg-paper; }
+  .label { @apply mb-1 block text-xs font-medium text-muted; }
+  .field-error { @apply mt-1 text-xs text-red-700; }
+  .card { @apply rounded-lg border border-line bg-white; }
+  .th { @apply border-b border-line bg-paper px-3 py-2 text-left text-xs font-medium text-muted; }
+  .td { @apply border-b border-line px-3 py-2 align-top; }
+  .serial { @apply font-mono text-[13px]; }
+}
