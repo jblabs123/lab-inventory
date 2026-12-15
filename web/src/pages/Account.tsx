@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { PageHeader } from '../components/Layout'
+import { api } from '../lib/api'
 import { useAuth } from '../lib/auth'
+import { friendlyError } from '../lib/format'
 import { arrivedToSetPassword, supabase } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 
@@ -13,9 +15,13 @@ export function Account() {
 
   const saveName = async (e: FormEvent) => {
     e.preventDefault()
-    const { error } = await supabase.from('profiles').update({ full_name: name.trim() }).eq('id', session!.user.id)
-    if (error) toast('error', error.message)
-    else { setFullName(name.trim()); toast('success', 'Name saved. It appears on every change you make.') }
+    try {
+      await api('profile.update', { full_name: name.trim() })
+      setFullName(name.trim())
+      toast('success', 'Name saved. It appears on every change you make.')
+    } catch (err) {
+      toast('error', friendlyError(err))
+    }
   }
 
   const savePassword = async (e: FormEvent) => {

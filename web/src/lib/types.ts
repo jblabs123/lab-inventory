@@ -34,15 +34,12 @@ export interface Item {
   updated_at: string
 }
 
-/** Item with the joins from ITEM_SELECT. */
+/** Item with its category, location and PC names. */
 export interface ItemFull extends Item {
   category: { name: string } | null
   location: { code: string } | null
   workstation: { label: string } | null
 }
-
-export const ITEM_SELECT =
-  '*, category:categories(name), location:locations(code), workstation:workstations(label)'
 
 export interface WorkstationPart {
   workstation_id: string
@@ -108,11 +105,3 @@ export interface HistoryRow {
   by: { full_name: string } | null
 }
 
-export const HISTORY_SELECT = `
-  id, item_id, action, old_status, new_status, old_quantity, new_quantity, remarks, performed_at,
-  item:items!item_history_item_id_fkey(brand, model, serial_no, property_tag, category:categories(name)),
-  from_loc:locations!item_history_from_location_id_fkey(code),
-  to_loc:locations!item_history_to_location_id_fkey(code),
-  from_ws:workstations!item_history_from_workstation_id_fkey(label),
-  to_ws:workstations!item_history_to_workstation_id_fkey(label),
-  by:profiles!item_history_performed_by_fkey(full_name)`

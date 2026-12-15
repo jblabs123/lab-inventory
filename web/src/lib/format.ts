@@ -48,24 +48,8 @@ export function formatDate(iso: string): string {
   return dateFmt.format(new Date(iso))
 }
 
-interface PgError { code?: string; message?: string; details?: string }
-
-/** Turns Postgres / PostgREST errors into a sentence a user can act on. */
+/** The message to show for a failed request (the backend already words its errors for users). */
 export function friendlyError(err: unknown): string {
-  const e = (err ?? {}) as PgError
-  const msg = `${e.message ?? ''} ${e.details ?? ''}`
-  if (e.code === '23505') {
-    if (msg.includes('items_serial_key_uq')) return 'This serial number is already encoded.'
-    if (msg.includes('items_tag_key_uq')) return 'This property tag is already encoded.'
-    if (msg.includes('items_one_part_per_category')) return 'This PC already has a part in that category.'
-    return 'That value is already used.'
-  }
-  if (e.code === '23514') {
-    if (msg.includes('serialized_means_single'))
-      return 'An item with a serial number or property tag is counted one by one (quantity 1).'
-    if (msg.includes('missing_has_id')) return 'Enter a serial number or a property tag.'
-    if (msg.includes('installed_means_in_use')) return 'An installed part must be In use, and a stock item cannot be.'
-  }
-  if (e.code === '42501' || msg.includes('JWT')) return 'Your session has ended. Please log in again.'
-  return e.message || 'Something went wrong.'
+  if (err instanceof Error && err.message) return err.message
+  return 'Something went wrong.'
 }

@@ -1,14 +1,15 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router-dom'
 import { z } from 'zod'
 import { PageHeader } from '../components/Layout'
 import { Modal } from '../components/Modal'
+import { Pagination } from '../components/Pagination'
+import { api } from '../lib/api'
 import { blank, brandModel, friendlyError } from '../lib/format'
-import { fetchAll } from '../lib/queries'
+import { useDebounced, usePaged } from '../lib/paging'
 import { useRefData } from '../lib/refdata'
-import { supabase } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import type { MissingRow } from '../lib/types'
 
@@ -25,40 +26,16 @@ type Dialog = { kind: 'add' } | { kind: 'edit'; row: MissingRow } | { kind: 'con
 export function MissingItems() {
   const [params, setParams] = useSearchParams()
   const filter = (params.get('filter') ?? 'open') as FilterKey
-  const [rows, setRows] = useState<MissingRow[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const debounced = useDebounced(search.trim())
 
-  const load = useCallback(async () => {
-    try {
-      setRows(await fetchAll<MissingRow>((from, to) =>
-        supabase.from('missing_items_view').select('*').order('created_at', { ascending: false }).range(from, to)))
-    } catch (e) { setError(friendlyError(e)) }
-  }, [])
-  useEffect(() => { void load() }, [load])
+  // filter + search run on the server over every missing record; one page comes back
+  const { data, error, loading, page, setPage, reload } = usePaged<MissingRow, { counts: Record<FilterKey, number> }>(
+    'missing.list', { filter, search: debounced })
+  const shown = data?.rows ?? []
 
-  const counts = useMemo(() => {
-    const r = rows ?? []
-    return {
-      open: r.filter((x) => x.status === 'missing').length,
-      suggested: r.filter((x) => x.status === 'missing' && x.match_item_id).length,
-      found: r.filter((x) => x.status === 'found').length,
-      all: r.length,
-    }
-  }, [rows])
-
-  const shown = (rows ?? []).filter((r) => {
-    if (filter === 'open' && r.status !== 'missing') return false
-    if (filter === 'suggested' && !(r.status === 'missing' && r.match_item_id)) return false
-    if (filter === 'found' && r.status !== 'found') return false
-    const q = search.trim().toLowerCase()
-    if (!q) return true
-    return [r.serial_no, r.property_tag, r.brand, r.model, r.category_name, r.last_known_location, r.last_known_pc]
-      .some((f) => f?.toLowerCase().includes(q))
-  })
-
-  const done = () => { setDialog(null); void load() }
+  const done = () => { setDialog(null); reload() }
 
   return (
     <div>
@@ -71,7 +48,7 @@ export function MissingItems() {
           {FILTERS.map((f) => (
             <button key={f.key} onClick={() => setParams({ filter: f.key }, { replace: true })}
               className={`rounded px-3 py-1 ${filter === f.key ? 'bg-brand text-white' : 'text-muted hover:text-ink'}`}>
-              {f.label} <span className="tabular-nums opacity-75">{rows ? counts[f.key] : ''}</span>
+              {f.label} <span className="tabular-nums opacity-75">{data ? data.counts[f.key] : ''}</span>
             </button>
           ))}
         </div>
@@ -88,7 +65,7 @@ export function MissingItems() {
               <th className="th">On the paper list</th><th className="th">Suggested remark</th><th className="th" />
             </tr>
           </thead>
-          <tbody>
+          <tbody className={loading && data ? 'opacity-60' : ''}>
             {shown.map((r) => (
               <tr key={r.id} className={r.status === 'found' ? 'text-muted' : ''}>
                 <td className="td">
@@ -127,12 +104,13 @@ export function MissingItems() {
             ))}
           </tbody>
         </table>
-        {rows === null && !error && <p className="p-4 text-muted">Loading…</p>}
-        {rows && shown.length === 0 && <p className="p-4 text-muted">Nothing here.</p>}
+        {data === null && !error && <p className="p-4 text-muted">Loading…</p>}
+        {data && shown.length === 0 && <p className="p-4 text-muted">Nothing here.</p>}
+        {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} noun="records" />}
       </div>
 
       {dialog?.kind === 'add' && (
-        <Modal title="Encode missing item" onClose={done}><MissingForm onSaved={() => void load()} /></Modal>
+        <Modal title="Encode missing item" onClose={done}><MissingForm onSaved={reload} /></Modal>
       )}
       {dialog?.kind === 'edit' && (
         <Modal title="Edit missing record" onClose={() => setDialog(null)}><MissingForm row={dialog.row} onSaved={done} /></Modal>
@@ -181,10 +159,13 @@ function MissingForm({ row, onSaved }: { row?: MissingRow; onSaved: () => void }
       last_known_pc: blank(v.last_known_pc),
       inventory_year: v.inventory_year,
     }
-    const { error } = row
-      ? await supabase.from('missing_items').update(record).eq('id', row.id)
-      : await supabase.from('missing_items').insert(record)
-    if (error) { setServerError(friendlyError(error)); return }
+    try {
+      if (row) await api('missing.update', { id: row.id, record })
+      else await api('missing.create', { record })
+    } catch (err) {
+      setServerError(friendlyError(err))
+      return
+    }
     toast('success', row ? 'Missing record saved.' : 'Added to the missing list.')
     onSaved()
     if (!row) {
@@ -254,12 +235,17 @@ function ConfirmFound({ row, onClose, onDone }: { row: MissingRow; onClose: () =
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true)
-    const { error: err } = await supabase.rpc('confirm_missing_found', {
-      p_missing_id: row.id,
-      p_remarks: blank(remark) === row.suggested_remark ? null : blank(remark),
-    })
+    try {
+      await api('missing.confirmFound', {
+        id: row.id,
+        remarks: blank(remark) === row.suggested_remark ? null : blank(remark),
+      })
+    } catch (err) {
+      setBusy(false)
+      setError(friendlyError(err))
+      return
+    }
     setBusy(false)
-    if (err) { setError(friendlyError(err)); return }
     toast('success', 'Marked as found.')
     onDone()
   }

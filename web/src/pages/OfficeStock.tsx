@@ -1,20 +1,20 @@
 import {
-  createColumnHelper, flexRender, getCoreRowModel, getFilteredRowModel, getSortedRowModel,
-  useReactTable, type SortingState,
+  createColumnHelper, flexRender, getCoreRowModel, useReactTable, type SortingState,
 } from '@tanstack/react-table'
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { HistoryList } from '../components/HistoryList'
 import { ItemForm } from '../components/ItemForm'
 import { PageHeader } from '../components/Layout'
 import { Modal } from '../components/Modal'
+import { Pagination } from '../components/Pagination'
 import { StatusBadge } from '../components/StatusBadge'
+import { api } from '../lib/api'
 import { friendlyError } from '../lib/format'
-import { fetchAll } from '../lib/queries'
+import { useDebounced, usePaged } from '../lib/paging'
 import { useRefData } from '../lib/refdata'
-import { supabase } from '../lib/supabase'
 import { useToast } from '../lib/toast'
-import { ITEM_SELECT, type ItemFull } from '../lib/types'
+import type { ItemFull } from '../lib/types'
 
 const col = createColumnHelper<ItemFull>()
 
@@ -25,30 +25,22 @@ export function OfficeStock() {
   const [params, setParams] = useSearchParams()
   const status = params.get('status') ?? ''
   const category = params.get('category') ?? ''
-  const [items, setItems] = useState<ItemFull[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [sorting, setSorting] = useState<SortingState>([])
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  const debounced = useDebounced(search.trim())
 
-  const load = useCallback(async () => {
-    try {
-      const rows = await fetchAll<ItemFull>((from, to) =>
-        supabase.from('items').select(ITEM_SELECT).is('workstation_id', null)
-          .order('created_at', { ascending: false }).range(from, to))
-      setItems(rows)
-    } catch (e) { setError(friendlyError(e)) }
-  }, [])
-  useEffect(() => { void load() }, [load])
+  // search, filters and sort run on the server over all stock records; one page comes back
+  const sort = sorting[0] ? { id: sorting[0].id, desc: sorting[0].desc } : null
+  const { data, error, loading, page, setPage, reload } = usePaged<ItemFull>('items.stock', {
+    search: debounced, status, category_id: category ? Number(category) : null, sort,
+  })
 
   const setFilter = (key: string, value: string) => {
     const next = new URLSearchParams(params)
     if (value) next.set(key, value); else next.delete(key)
     setParams(next, { replace: true })
   }
-
-  const filtered = useMemo(() => (items ?? []).filter((i) =>
-    (!status || i.status === status) && (!category || String(i.category_id) === category)), [items, status, category])
 
   const columns = useMemo(() => [
     col.accessor((r) => r.category?.name ?? '', { id: 'category', header: 'Category' }),
@@ -79,17 +71,16 @@ export function OfficeStock() {
   ], [])
 
   const table = useReactTable({
-    data: filtered, columns,
-    state: { globalFilter: search, sorting },
-    onGlobalFilterChange: setSearch,
+    data: data?.rows ?? [], columns,
+    state: { sorting },
     onSortingChange: setSorting,
-    globalFilterFn: 'includesString',
+    manualSorting: true,
+    manualFiltering: true,
+    manualPagination: true,
     getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
   })
 
-  const saved = () => { setDialog(null); void load() }
+  const saved = () => { setDialog(null); reload() }
   const shown = table.getRowModel().rows
 
   return (
@@ -133,7 +124,7 @@ export function OfficeStock() {
               </tr>
             ))}
           </thead>
-          <tbody>
+          <tbody className={loading && data ? 'opacity-60' : ''}>
             {shown.map((r) => (
               <tr key={r.id} className="hover:bg-paper/60">
                 {r.getVisibleCells().map((c) => (
@@ -143,10 +134,10 @@ export function OfficeStock() {
             ))}
           </tbody>
         </table>
-        {items === null && !error && <p className="p-4 text-muted">Loading…</p>}
-        {items && shown.length === 0 && <p className="p-4 text-muted">No items match.</p>}
+        {data === null && !error && <p className="p-4 text-muted">Loading…</p>}
+        {data && shown.length === 0 && <p className="p-4 text-muted">No items match.</p>}
+        {data && <Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} noun="stock records" />}
       </div>
-      {items && <p className="mt-2 text-xs text-muted">{shown.length} of {items.length} stock records</p>}
 
       {dialog?.kind === 'add' && (
         <Modal title="Add item to stock" onClose={() => setDialog(null)}>
@@ -176,8 +167,12 @@ function NewCategory({ onClose }: { onClose: () => void }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
-    const { error } = await supabase.from('categories').insert({ name: name.trim(), is_setup_part: false })
-    if (error) { toast('error', error.code === '23505' ? 'That category already exists.' : error.message); return }
+    try {
+      await api('category.create', { name: name.trim() })
+    } catch (err) {
+      toast('error', friendlyError(err))
+      return
+    }
     await reload()
     toast('success', `Category “${name.trim()}” added.`)
     onClose()

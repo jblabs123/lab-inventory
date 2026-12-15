@@ -5,9 +5,10 @@ import { ItemForm } from '../components/ItemForm'
 import { PageHeader } from '../components/Layout'
 import { Modal } from '../components/Modal'
 import { ReplaceDialog } from '../components/ReplaceDialog'
+import { api } from '../lib/api'
+import { friendlyError } from '../lib/format'
 import { useRefData } from '../lib/refdata'
-import { supabase } from '../lib/supabase'
-import { ITEM_SELECT, type ItemFull, type WorkstationPart } from '../lib/types'
+import type { ItemFull, WorkstationPart } from '../lib/types'
 
 interface Pc {
   id: string
@@ -33,7 +34,7 @@ function groupPcs(rows: WorkstationPart[]): Pc[] {
 
 export function Laboratories() {
   const { lab } = useParams()
-  const { labs, loaded } = useRefData()
+  const { labs, loaded, error: refError } = useRefData()
   const [params, setParams] = useSearchParams()
   const [rows, setRows] = useState<WorkstationPart[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -41,10 +42,11 @@ export function Laboratories() {
 
   const load = useCallback(async () => {
     if (!lab) return
-    const { data, error: err } = await supabase.from('workstation_parts').select('*').eq('lab', lab)
-      .order('category_id')
-    if (err) setError(err.message)
-    else setRows(data as WorkstationPart[])
+    try {
+      setRows(await api<WorkstationPart[]>('lab.parts', { lab }))
+    } catch (e) {
+      setError(friendlyError(e))
+    }
   }, [lab])
 
   useEffect(() => { setRows(null); void load() }, [load])
@@ -52,7 +54,19 @@ export function Laboratories() {
   const pcs = useMemo(() => groupPcs(rows ?? []), [rows])
   const openPc = pcs.find((p) => p.id === openPcId)
 
-  if (!loaded) return null
+  if (!loaded) return <p className="text-muted">Loading…</p>
+  if (refError || labs.length === 0) {
+    return (
+      <div>
+        <PageHeader title="Laboratories" />
+        <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
+          {refError
+            ? `Could not load the laboratories: ${refError}`
+            : 'No laboratories found: the "locations" sheet has no rows with type "laboratory". In the Apps Script editor run seedDefaults (new, empty system) or migrateFromSupabase (copy old data), then reload this page.'}
+        </p>
+      </div>
+    )
+  }
   if (!lab || !labs.some((l) => l.code === lab)) {
     return <Navigate to={`/labs/${labs[0]?.code ?? ''}`} replace />
   }
@@ -126,8 +140,11 @@ function PcDetail({ lab, pc, onClose, onChanged }: { lab: string; pc: Pc; onClos
   const locationId = locationByCode(lab)?.id ?? 0
 
   const load = useCallback(async () => {
-    const { data } = await supabase.from('items').select(ITEM_SELECT).eq('workstation_id', pc.id)
-    setItems((data ?? []) as ItemFull[])
+    try {
+      setItems(await api<ItemFull[]>('items.byWorkstation', { workstation_id: pc.id }))
+    } catch {
+      setItems([])
+    }
   }, [pc.id])
   useEffect(() => { void load() }, [load])
 

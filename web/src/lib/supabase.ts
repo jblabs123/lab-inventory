@@ -1,5 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 
+// Supabase is used for login only (accounts, invites, password reset).
+// All inventory data lives in Google Sheets behind the Apps Script API (./api.ts).
+
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 

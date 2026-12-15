@@ -2,10 +2,9 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { z } from 'zod'
-import { blank, friendlyError, whereIs } from '../lib/format'
-import { findExisting, missingNotice } from '../lib/queries'
+import { api } from '../lib/api'
+import { blank, friendlyError } from '../lib/format'
 import { useRefData } from '../lib/refdata'
-import { supabase } from '../lib/supabase'
 import { useToast } from '../lib/toast'
 import type { Item } from '../lib/types'
 
@@ -69,36 +68,31 @@ export function ItemForm(props: Props) {
       brand: blank(v.brand), model: blank(v.model), description: blank(v.description),
       serial_no: blank(v.serial_no), property_tag: blank(v.property_tag), remarks: blank(v.remarks),
     }
-    let res
-    if (props.mode === 'install') {
-      res = await supabase.from('items').insert({
-        ...fields, category_id: props.categoryId, status: 'in_use', quantity: 1,
-        workstation_id: props.workstationId, location_id: props.locationId,
-      }).select('id').single()
-    } else if (props.mode === 'stock') {
-      res = await supabase.from('items').insert({
-        ...fields, category_id: v.category_id, status: v.status, quantity: v.quantity,
-        location_id: v.location_id, workstation_id: null,
-      }).select('id').single()
-    } else {
-      const patch = installed
-        ? fields
-        : { ...fields, category_id: v.category_id, status: v.status, quantity: v.quantity, location_id: v.location_id }
-      res = await supabase.from('items').update(patch).eq('id', props.item.id).select('id').single()
-    }
-
-    if (res.error) {
-      let msg = friendlyError(res.error)
-      if (res.error.code === '23505' && !msg.includes('PC already')) {
-        const other = await findExisting(fields.serial_no, fields.property_tag, item?.id)
-        if (other) msg += ` It is already in ${whereIs(other)}.`
+    let res: { id: string; notice: string | null }
+    try {
+      if (props.mode === 'install') {
+        res = await api('items.create', { item: {
+          ...fields, category_id: props.categoryId, status: 'in_use', quantity: 1,
+          workstation_id: props.workstationId, location_id: props.locationId,
+        } })
+      } else if (props.mode === 'stock') {
+        res = await api('items.create', { item: {
+          ...fields, category_id: v.category_id, status: v.status, quantity: v.quantity,
+          location_id: v.location_id, workstation_id: null,
+        } })
+      } else {
+        const patch = installed
+          ? fields
+          : { ...fields, category_id: v.category_id, status: v.status, quantity: v.quantity, location_id: v.location_id }
+        res = await api('items.update', { id: props.item.id, patch })
       }
-      setServerError(msg)
+    } catch (e) {
+      // the server's message already says where a duplicate serial / tag is
+      setServerError(friendlyError(e))
       return
     }
     toast('success', props.mode === 'edit' ? 'Changes saved.' : 'Item saved.')
-    const notice = await missingNotice((res.data as { id: string }).id)
-    if (notice) toast('notice', notice)
+    if (res.notice) toast('notice', res.notice)
     props.onSaved()
   }
 

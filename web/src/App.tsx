@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './components/Layout'
+import { apiConfigured } from './lib/api'
 import { useAuth } from './lib/auth'
 import { RefDataProvider } from './lib/refdata'
 import { arrivedToSetPassword, isConfigured } from './lib/supabase'
@@ -29,13 +30,14 @@ function Protected() {
 }
 
 export default function App() {
-  if (!isConfigured) {
+  if (!isConfigured || !apiConfigured) {
     return (
       <div className="mx-auto max-w-lg p-8">
-        <h1 className="text-lg font-semibold">Supabase is not configured</h1>
+        <h1 className="text-lg font-semibold">The app is not configured</h1>
         <p className="mt-2 text-muted">
-          Copy <code>.env.example</code> to <code>.env</code> and fill in <code>VITE_SUPABASE_URL</code> and{' '}
-          <code>VITE_SUPABASE_ANON_KEY</code>, then restart the dev server. On Vercel, add them as environment variables.
+          Copy <code>.env.example</code> to <code>.env</code> and fill in <code>VITE_SUPABASE_URL</code>,{' '}
+          <code>VITE_SUPABASE_ANON_KEY</code> (login) and <code>VITE_GOOGLE_APPS_SCRIPT_URL</code> (the data API),
+          then restart the dev server. On Vercel, add them as environment variables.
         </p>
       </div>
     )

@@ -3,9 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { HistoryList } from '../components/HistoryList'
 import { PageHeader } from '../components/Layout'
 import { StatusBadge } from '../components/StatusBadge'
+import { api } from '../lib/api'
 import { brandModel, whereIs } from '../lib/format'
-import { supabase } from '../lib/supabase'
-import { ITEM_SELECT, type ItemFull } from '../lib/types'
+import type { ItemFull } from '../lib/types'
 
 export function History() {
   const [params] = useSearchParams()
@@ -15,8 +15,7 @@ export function History() {
   useEffect(() => {
     setItem(null)
     if (!itemId) return
-    supabase.from('items').select(ITEM_SELECT).eq('id', itemId).maybeSingle()
-      .then(({ data }) => setItem(data as ItemFull | null))
+    api<ItemFull | null>('items.get', { id: itemId }).then(setItem).catch(() => setItem(null))
   }, [itemId])
 
   return (
@@ -34,9 +33,7 @@ export function History() {
           <StatusBadge status={item.status} />
         </div>
       )}
-      <div className="card px-4 py-1">
-        <HistoryList key={itemId ?? 'all'} itemId={itemId} />
-      </div>
+      <HistoryList key={itemId ?? 'all'} itemId={itemId} searchable />
     </div>
   )
 }

@@ -1,9 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { blank, brandModel, friendlyError, whereIs } from '../lib/format'
-import { findExisting, missingNotice } from '../lib/queries'
-import { supabase } from '../lib/supabase'
+import { api } from '../lib/api'
+import { blank, brandModel, friendlyError } from '../lib/format'
 import { useToast } from '../lib/toast'
-import { ITEM_SELECT, type ItemFull, type StockStatus } from '../lib/types'
+import type { ItemFull, StockStatus } from '../lib/types'
 import { Modal } from './Modal'
 
 interface Props {
@@ -33,15 +32,12 @@ export function ReplaceDialog({ oldItem, pcLabel, onClose, onDone }: Props) {
   const category = oldItem.category?.name ?? 'part'
 
   useEffect(() => {
-    supabase.from('items').select(ITEM_SELECT)
-      .is('workstation_id', null).eq('status', 'good')
-      .eq('category_id', oldItem.category_id).gte('quantity', 1)
-      .order('brand').limit(500)
-      .then(({ data }) => {
-        const rows = (data ?? []) as ItemFull[]
+    api<ItemFull[]>('items.spares', { category_id: oldItem.category_id })
+      .then((rows) => {
         setStock(rows)
         if (rows.length === 0) setTab('new')
       })
+      .catch((e: unknown) => { setStock([]); setTab('new'); setError(friendlyError(e)) })
   }, [oldItem.category_id])
 
   const visibleStock = (stock ?? []).filter((s) => {
@@ -59,28 +55,25 @@ export function ReplaceDialog({ oldItem, pcLabel, onClose, onDone }: Props) {
       setError('Type the details of the new part.'); return
     }
     setBusy(true)
-    const { data, error: rpcError } = await supabase.rpc('replace_item', {
-      p_old_item_id: oldItem.id,
-      p_old_item_status: oldStatus,
-      p_new_item_id: tab === 'stock' ? pick : null,
-      p_new_item: tab === 'new'
-        ? Object.fromEntries(Object.entries(fresh).map(([k, v]) => [k, blank(v) ?? '']))
-        : null,
-      p_remarks: blank(remarks),
-    })
-    setBusy(false)
-    if (rpcError) {
-      let msg = friendlyError(rpcError)
-      if (rpcError.code === '23505' && tab === 'new') {
-        const other = await findExisting(blank(fresh.serial_no), blank(fresh.property_tag))
-        if (other) msg += ` It is already in ${whereIs(other)}.`
-      }
-      setError(msg)
+    let res: { id: string; notice: string | null }
+    try {
+      res = await api('items.replace', {
+        old_item_id: oldItem.id,
+        old_item_status: oldStatus,
+        new_item_id: tab === 'stock' ? pick : null,
+        new_item: tab === 'new'
+          ? Object.fromEntries(Object.entries(fresh).map(([k, v]) => [k, blank(v)]))
+          : null,
+        remarks: blank(remarks),
+      })
+    } catch (e) {
+      setBusy(false)
+      setError(friendlyError(e))
       return
     }
+    setBusy(false)
     toast('success', `${category} on ${pcLabel} replaced. The old one is in office stock as ${oldStatus}.`)
-    const notice = await missingNotice(data as string)
-    if (notice) toast('notice', notice)
+    if (res.notice) toast('notice', res.notice)
     onDone()
   }
 

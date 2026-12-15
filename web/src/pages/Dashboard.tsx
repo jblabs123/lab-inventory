@@ -1,17 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PageHeader } from '../components/Layout'
+import { api } from '../lib/api'
 import { useRefData } from '../lib/refdata'
-import { supabase } from '../lib/supabase'
 
 interface Counts {
   inUse: number; good: number; defective: number; returned: number
   missingOpen: number; missingSuggested: number
   perLab: Record<string, number>
-}
-
-async function count(q: PromiseLike<{ count: number | null }>): Promise<number> {
-  return (await q).count ?? 0
 }
 
 export function Dashboard() {
@@ -21,22 +17,7 @@ export function Dashboard() {
 
   useEffect(() => {
     if (labs.length === 0) return
-    const items = () => supabase.from('items').select('id', { count: 'exact', head: true })
-    const missing = () => supabase.from('missing_items_view').select('id', { count: 'exact', head: true }).eq('status', 'missing')
-    void Promise.all([
-      count(items().eq('status', 'in_use')),
-      count(items().eq('status', 'good')),
-      count(items().eq('status', 'defective')),
-      count(items().eq('status', 'returned')),
-      count(missing()),
-      count(missing().not('match_item_id', 'is', null)),
-      ...labs.map((l) => count(items().not('workstation_id', 'is', null).eq('location_id', l.id))),
-    ]).then(([inUse, good, defective, returned, missingOpen, missingSuggested, ...lab]) => {
-      setC({
-        inUse, good, defective, returned, missingOpen, missingSuggested,
-        perLab: Object.fromEntries(labs.map((l, i) => [l.code, lab[i]])),
-      })
-    })
+    api<Counts>('dashboard.counts').then(setC).catch(() => setC(null))
   }, [labs])
 
   const tiles = [

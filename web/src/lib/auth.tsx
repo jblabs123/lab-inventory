@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js'
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { api } from './api'
 import { supabase } from './supabase'
 
 interface AuthState {
@@ -30,8 +31,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userId = session?.user.id
   useEffect(() => {
     if (!userId) { setFullName(''); return }
-    supabase.from('profiles').select('full_name').eq('id', userId).maybeSingle()
-      .then(({ data }) => setFullName((data as { full_name: string } | null)?.full_name ?? ''))
+    api<{ full_name: string }>('me')
+      .then((me) => setFullName(me.full_name))
+      .catch(() => setFullName(''))
   }, [userId])
 
   return (

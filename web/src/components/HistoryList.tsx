@@ -1,44 +1,40 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ACTION_LABEL, STATUS_LABEL, brandModel, formatDate } from '../lib/format'
-import { supabase } from '../lib/supabase'
-import { HISTORY_SELECT, type HistoryRow } from '../lib/types'
-
-const PAGE = 50
+import { useDebounced, usePaged } from '../lib/paging'
+import type { HistoryRow } from '../lib/types'
+import { Pagination } from './Pagination'
+import { SearchBox } from './SearchBox'
 
 function place(loc: { code: string } | null, ws: { label: string } | null): string | null {
   if (!loc) return null
   return ws ? `${loc.code} – ${ws.label}` : `${loc.code} stock`
 }
 
-/** Newest-first history, for one item or for everything. */
-export function HistoryList({ itemId }: { itemId?: string }) {
-  const [rows, setRows] = useState<HistoryRow[]>([])
-  const [done, setDone] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+/**
+ * Newest-first history, for one item or for everything, 10 records per page.
+ * `searchable` adds the search bar and action filter (Item History page) and frames the list
+ * in a card; without it the list sits inside whatever holds it (e.g. a modal).
+ */
+export function HistoryList({ itemId, searchable }: { itemId?: string; searchable?: boolean }) {
+  const [text, setText] = useState('')
+  const [action, setAction] = useState('')
+  const search = useDebounced(text.trim())
+  const { data, error, loading, page, setPage } = usePaged<HistoryRow>('history.list', {
+    item_id: itemId ?? null, search, action,
+  })
+  const filtered = Boolean(search || action)
+  const rows = data?.rows ?? []
 
-  const load = useCallback(async (offset: number) => {
-    setLoading(true)
-    let q = supabase.from('item_history').select(HISTORY_SELECT)
-      .order('performed_at', { ascending: false }).order('id', { ascending: false })
-      .range(offset, offset + PAGE - 1)
-    if (itemId) q = q.eq('item_id', itemId)
-    const { data, error: err } = await q
-    setLoading(false)
-    if (err) { setError(err.message); return }
-    const page = (data ?? []) as unknown as HistoryRow[]
-    setRows((r) => (offset === 0 ? page : [...r, ...page]))
-    setDone(page.length < PAGE)
-  }, [itemId])
-
-  useEffect(() => { void load(0) }, [load])
-
-  if (error) return <p className="text-red-700">{error}</p>
-  if (!loading && rows.length === 0) return <p className="text-muted">No history yet.</p>
-
-  return (
-    <div>
-      <ol className="divide-y divide-line">
+  const list = (
+    <>
+      {error && <p className="py-2 text-red-700">{error}</p>}
+      {!data && !error && <p className="py-2 text-muted">Loading…</p>}
+      {data && rows.length === 0 && (
+        <p className="py-2 text-muted">
+          {filtered ? 'No history records match your search. Try fewer words or clear the search.' : 'No history yet.'}
+        </p>
+      )}
+      <ol className={`divide-y divide-line ${loading && data ? 'opacity-60' : ''}`}>
         {rows.map((h) => {
           const from = place(h.from_loc, h.from_ws)
           const to = place(h.to_loc, h.to_ws)
@@ -72,10 +68,38 @@ export function HistoryList({ itemId }: { itemId?: string }) {
           )
         })}
       </ol>
-      {loading && <p className="py-2 text-muted">Loading…</p>}
-      {!loading && !done && (
-        <button className="btn mt-3" onClick={() => void load(rows.length)}>Load older</button>
-      )}
+    </>
+  )
+
+  const pager = data && (
+    <div className="-mx-4 border-t border-line">
+      <Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} noun="records" />
     </div>
+  )
+
+  if (!searchable) {
+    return (
+      <div>
+        {list}
+        {data && data.total > 0 && <div className="mt-1 border-t border-line"><Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} /></div>}
+      </div>
+    )
+  }
+
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <SearchBox value={text} onChange={setText}
+          placeholder="Search item, ID, action, user, lab, date, remarks…" className="max-w-md" />
+        <select className="input w-auto" value={action} onChange={(e) => setAction(e.target.value)} aria-label="Action">
+          <option value="">All actions</option>
+          {Object.entries(ACTION_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+      </div>
+      <div className="card px-4 py-1">
+        {list}
+        {pager}
+      </div>
+    </>
   )
 }

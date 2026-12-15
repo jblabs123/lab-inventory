@@ -1,17 +1,16 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../components/Layout'
+import { Pagination } from '../components/Pagination'
 import { StatusBadge } from '../components/StatusBadge'
 import { brandModel, toKey, whereIs } from '../lib/format'
-import { supabase } from '../lib/supabase'
-import { ITEM_SELECT, type ItemFull, type MissingRow } from '../lib/types'
+import { usePaged } from '../lib/paging'
+import type { ItemFull, MissingRow } from '../lib/types'
 
 /** One box: serial number or property tag → where the item is now. */
 export function Search() {
   const [params, setParams] = useSearchParams()
   const [text, setText] = useState(params.get('q') ?? '')
-  const [results, setResults] = useState<ItemFull[] | null>(null)
-  const [missing, setMissing] = useState<Record<string, MissingRow>>({})
   const key = toKey(params.get('q') ?? '')
 
   // update the URL a moment after typing stops, so results can be shared/bookmarked
@@ -20,25 +19,11 @@ export function Search() {
     return () => clearTimeout(t)
   }, [text, setParams])
 
-  useEffect(() => {
-    if (key.length < 2) { setResults(null); return }
-    let stale = false
-    void (async () => {
-      const { data } = await supabase.from('items').select(ITEM_SELECT)
-        .or(`serial_key.ilike.%${key}%,tag_key.ilike.%${key}%`).limit(50)
-      if (stale) return
-      const items = (data ?? []) as ItemFull[]
-      // exact matches first
-      items.sort((a, b) => Number(b.serial_key === key || b.tag_key === key) - Number(a.serial_key === key || a.tag_key === key))
-      setResults(items)
-      if (items.length) {
-        const { data: m } = await supabase.from('missing_items_view').select('*')
-          .eq('status', 'missing').in('match_item_id', items.map((i) => i.id))
-        if (!stale) setMissing(Object.fromEntries(((m ?? []) as MissingRow[]).map((r) => [r.match_item_id!, r])))
-      } else setMissing({})
-    })()
-    return () => { stale = true }
-  }, [key])
+  // exact matches first; each item comes with the open missing record it matches, if any
+  const { data, error, page, setPage } = usePaged<ItemFull, { missing: Record<string, MissingRow> }>(
+    'items.search', { q: key }, key.length >= 2)
+  const results = data?.rows ?? null
+  const missing = data?.missing ?? {}
 
   return (
     <div className="max-w-3xl">
@@ -48,6 +33,7 @@ export function Search() {
       <p className="mt-1.5 text-xs text-muted">Spaces, dashes and letter case are ignored: SN 111, sn-111 and SN111 are the same.</p>
 
       <div className="mt-5 space-y-2">
+        {error && <p className="text-red-700">{error}</p>}
         {results?.length === 0 && <p className="text-muted">No item with that serial number or property tag is encoded.</p>}
         {results?.map((i) => {
           const m = missing[i.id]
@@ -80,6 +66,9 @@ export function Search() {
             </div>
           )
         })}
+        {data && data.total > 0 && (
+          <div className="card"><Pagination page={page} pageSize={data.pageSize} total={data.total} onPage={setPage} noun="items" /></div>
+        )}
       </div>
     </div>
   )
